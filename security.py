@@ -7,7 +7,10 @@ import string
 
 SECRET_KEY = "tu-clave-secreta-muy-dificil-de-adivinar" 
 ALGORITHM = "HS256"
-ACCESS_TOKEN_EXPIRE_MINUTES = 30
+
+# --- 🚀 CAMBIO CLAVE: CONFIGURACIÓN ETERNA PARA PRODUCCIÓN ---
+# 20 años expresados en minutos para emular el comportamiento de "No cerrar sesión nunca"
+ACCESS_TOKEN_EXPIRE_MINUTES = 20 * 365 * 24 * 60  
 PASSWORD_RESET_EXPIRE_MINUTES = 15
 
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
@@ -23,7 +26,9 @@ def create_access_token(data: dict, expires_delta: Optional[timedelta] = None):
     if expires_delta:
         expire = datetime.now(timezone.utc) + expires_delta
     else:
-        expire = datetime.now(timezone.utc) + timedelta(minutes=15)
+        # Si no se envía delta, por defecto usa los 20 años calculados arriba
+        expire = datetime.now(timezone.utc) + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
+    
     to_encode.update({"exp": expire})
     encoded_jwt = jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
     return encoded_jwt

@@ -137,6 +137,33 @@ def create_student_transaction(db: Session, transaction: schemas.TransactionCrea
 def get_student_transactions(db: Session, student_id: int, skip: int = 0, limit: int = 100):
     return db.query(models.Transaction).filter(models.Transaction.student_id == student_id).order_by(models.Transaction.ts.desc()).offset(skip).limit(limit).all()
 
+def get_transaction_by_id(db: Session, transaction_id: int, student_id: int):
+    return db.query(models.Transaction).filter(
+        models.Transaction.id == transaction_id,
+        models.Transaction.student_id == student_id
+    ).first()
+
+def update_student_transaction(db: Session, transaction_id: int, student_id: int, transaction_data: schemas.TransactionUpdate):
+    # 1. Buscamos la transacción asegurando que le pertenezca al estudiante logueado
+    db_transaction = db.query(models.Transaction).filter(
+        models.Transaction.id == transaction_id,
+        models.Transaction.student_id == student_id
+    ).first()
+
+    if not db_transaction:
+        return None
+
+    # 2. Extraemos los campos enviados ignorando los valores nulos (no modificados)
+    update_fields = transaction_data.model_dump(exclude_unset=True)
+
+    # 3. Aplicamos los cambios dinámicamente con setattr
+    for key, value in update_fields.items():
+        setattr(db_transaction, key, value)
+
+    db.commit()
+    db.refresh(db_transaction)
+    return db_transaction
+
 def create_income_period(db: Session, student_id: int, period: schemas.IncomePeriodCreate):
     # 🚀 NORMALIZACIÓN TOTAL (Día completo)
     # Ponemos el inicio a las 00:00:00 y el fin a las 23:59:59
@@ -340,11 +367,8 @@ def get_triggered_rules(db: Session, student_id: int):
     Compara las reglas de Apriori con los gastos recientes de un usuario
     y devuelve las reglas que el usuario ha "activado".
     """
+    rules = get_association_rules(db, limit=50)
     
-    # 1. Obtener todas las reglas fuertes del sistema
-    rules = get_association_rules(db, limit=50) # Obtenemos las 50 reglas más fuertes
-    
-    # 2. Obtener las categorías en las que ha gastado el usuario recientemente (ej. últimos 30 días)
     recent_transactions = db.query(models.Transaction.category_id).filter(
         models.Transaction.student_id == student_id,
         models.Transaction.type == 'gasto',
@@ -355,58 +379,37 @@ def get_triggered_rules(db: Session, student_id: int):
     recent_categories_db = db.query(models.Category).filter(models.Category.id.in_(recent_category_ids)).all()
     recent_category_names = {c.name for c in recent_categories_db}
     
-    # 3. Filtrar las reglas que el usuario ha activado
     triggered_rules = []
     for rule in rules:
         antecedent_set = set(rule.antecedents)
         consequent_set = set(rule.consequents)
         
-        # Si el usuario ha gastado en AMBAS partes de la regla...
         if antecedent_set.issubset(recent_category_names) and consequent_set.issubset(recent_category_names):
-            # ... entonces esta regla es "relevante" para él.
             triggered_rules.append(rule)
             
     return triggered_rules
 
-# backend/crud.py
-
 def get_predictive_rule_match(db: Session, category_id: int):
-    """
-    Busca una regla de asociación donde la categoría recién gastada 
-    sea el 'disparador' (antecedente).
-    """
-    # 1. Obtenemos el nombre de la categoría (porque tus reglas usan nombres)
     category = db.query(models.Category).filter(models.Category.id == category_id).first()
     if not category:
         return None
 
-    # 2. Buscamos todas las reglas
-    # Nota: Filtramos por un 'lift' alto para que la predicción sea de calidad
     rules = db.query(models.AssociationRule).filter(
         models.AssociationRule.lift > 1.2 
     ).all()
 
     for rule in rules:
-        # 3. ¿La categoría que acaba de usar está en los antecedentes de esta regla?
         if category.name in rule.antecedents:
-            # Si sí, devolvemos la regla para avisarle sobre los 'consequents'
             return rule
             
     return None
 
 def get_budget_tendency(db: Session, student_id: int):
-    """
-    Compara el período de presupuesto activo actual con el período completado
-    más reciente para el análisis de tendencias.
-    """
-    
-    # 1. Obtener el período activo
     active_period = db.query(models.IncomePeriod).filter(
         models.IncomePeriod.student_id == student_id,
         models.IncomePeriod.is_active == True
     ).first()
 
-    # 2. Obtener el período anterior más reciente
     previous_period = db.query(models.IncomePeriod).filter(
         models.IncomePeriod.student_id == student_id,
         models.IncomePeriod.is_active == False,
@@ -417,7 +420,6 @@ def get_budget_tendency(db: Session, student_id: int):
     previous_summary = None
     comparison = {}
 
-    # 3. Procesar el período activo (si existe)
     if active_period:
         active_spent_decimal = db.query(func.sum(models.Transaction.amount)).filter(
             models.Transaction.student_id == student_id,
@@ -433,7 +435,6 @@ def get_budget_tendency(db: Session, student_id: int):
             total_spent=active_spent
         )
 
-    # 4. Procesar el período anterior (si existe)
     if previous_period:
         prev_spent_decimal = db.query(func.sum(models.Transaction.amount)).filter(
             models.Transaction.student_id == student_id,
@@ -449,7 +450,6 @@ def get_budget_tendency(db: Session, student_id: int):
             total_spent=prev_spent
         )
 
-    # 5. Calcular la comparación (si tenemos ambos períodos)
     if current_summary and previous_summary and previous_summary.total_spent > 0:
         change = ((current_summary.total_spent - previous_summary.total_spent) / previous_summary.total_spent) * 100
         comparison = {"spending_change_percentage": round(change, 2)}
@@ -463,27 +463,20 @@ def get_budget_tendency(db: Session, student_id: int):
     )
 
 def get_category_spending_report(db: Session, student_id: int, period_id: int = None): 
-    # 1. Decidimos qué periodo usar
     if period_id is None:
-        # Si no hay ID, buscamos el que esté activo hoy
         active_period = db.query(models.IncomePeriod).filter(
             models.IncomePeriod.student_id == student_id,
             models.IncomePeriod.is_active == True
         ).first()
     else:
-        # Si nos pasaron un ID, buscamos ese específicamente
         active_period = db.query(models.IncomePeriod).filter(
             models.IncomePeriod.student_id == student_id,
-            models.IncomePeriod.income_period_id == period_id # 👈 Aquí debe decir period_id
+            models.IncomePeriod.income_period_id == period_id
         ).first()
 
-    # Si después de buscar no encontramos nada, regresamos None
     if not active_period:
         return None
 
-    # 2. Calculamos los gastos por categoría (Esto ya lo tenías y funciona bien)
-    from sqlalchemy import func
-    
     results = db.query(
         models.Category.name,
         func.sum(models.Transaction.amount).label("total")
@@ -498,19 +491,18 @@ def get_category_spending_report(db: Session, student_id: int, period_id: int = 
 
     for name, spent in results:
         spent_float = float(spent)
-        # Calculamos el porcentaje respecto al presupuesto total
-        percentage = (spent_float / total_budget) if total_budget > 0 else 0
+        # --- 🛠️ CORRECCIÓN: CALCULAR PORCENTAJE REAL (BASE 100) ---
+        percentage = ((spent_float / total_budget) * 100) if total_budget > 0 else 0
         
         category_list.append(schemas.CategorySpendingDetail(
             category_name=name,
             total_spent=spent_float,
-            percentage=round(percentage, 4) # Guardamos el decimal (0.25 = 25%)
+            percentage=round(percentage, 2)  # Devuelve un valor entendible, ej: 25.45
         ))
 
+    # --- 🛠️ CORRECCIÓN: AJUSTADO EXACTAMENTE AL SCHEMAS.PY ---
     return schemas.CategorySpendingResponse(
         income_period_id=active_period.income_period_id,
-        start_date=active_period.start_date,
-        end_date=active_period.end_date,
         total_budget=total_budget,
         categories=category_list
     )

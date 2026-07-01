@@ -131,7 +131,17 @@ def train_and_cluster_students(db: Session):
     # Forzamos K=3 para que tu tesis se vea con varios colores
     kmeans = KMeans(n_clusters=3, random_state=42, n_init='auto')
     df['cluster'] = kmeans.fit_predict(scaled_features)
-    df['global_silhouette'] = silhouette_score(scaled_features, df['cluster'])
+    
+    # --- 🛠️ PARCHE DE SEGURIDAD PARA SILHOUETTE ---
+    n_samples = len(scaled_features)
+    n_labels = len(set(df['cluster']))
+
+    if 2 <= n_labels <= n_samples - 1:
+        df['global_silhouette'] = silhouette_score(scaled_features, df['cluster'])
+    else:
+        print("[DEBUG] Silhouette omitido temporalmente: muestras o etiquetas insuficientes.")
+        df['global_silhouette'] = 0.0
+    # --- 🏁 FIN DEL PARCHE ---
 
     # Ranking por ahorro
     cluster_savings = df.groupby('cluster')['savings_rate'].mean().sort_values(ascending=False)
@@ -311,10 +321,8 @@ def create_demo_data(db: Session):
     cat_transporte = next((c for c in categories if c.name == "Transporte"), None)
     cat_hormiga = next((c for c in categories if c.name == "Gastos Hormiga"), None)
     
-    # --- CORRECCIÓN AQUÍ ---
     # Usamos "Ahorro e Inversión" como placeholder para los ingresos
     cat_placeholder_for_income = next((c for c in categories if c.name == "Ahorro e Inversión"), None)
-    # --- FIN DE LA CORRECCIÓN ---
 
     noise_categories = [
         c for c in categories 
@@ -344,13 +352,16 @@ def create_demo_data(db: Session):
         start_date_demo = now - timedelta(days=random.randint(15, 30))
         end_date_demo = start_date_demo + timedelta(days=14)
         
+        # --- 🛠️ CORRECCIÓN AQUÍ ---
         demo_period = models.IncomePeriod(
             total_income=total_income_demo,
             start_date=start_date_demo,
             end_date=end_date_demo,
             student_id=student.id,
-            is_active=(i == 0) # Hacemos que solo el primer usuario sea 'activo'
+            is_active=True  # 👈 Ponemos el booleano True para que todos entren al análisis
         )
+        # --- FIN DE LA CORRECCIÓN ---
+        
         db.add(demo_period)
         db.commit() 
         db.refresh(demo_period)
@@ -360,7 +371,7 @@ def create_demo_data(db: Session):
             student_id=student.id, 
             amount=total_income_demo, 
             type='income', 
-            category_id=cat_placeholder_for_income.id, # <-- CORREGIDO
+            category_id=cat_placeholder_for_income.id,
             ts=start_date_demo, 
             income_period_id=demo_period.income_period_id
         ))

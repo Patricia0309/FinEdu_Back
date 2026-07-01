@@ -38,31 +38,45 @@ def get_user_profile(
             justification=f"Estamos analizando tus hábitos. Te faltan {15 - user_expenses_count} transacciones para desbloquear tu perfil inteligente.",
             recommendation="Intenta registrar todos tus gastos, por pequeños que sean (café, copias, transporte)."
         )
+
     # 3. Si ya tiene 15 o más, procedemos con la lógica normal
     user_metrics = get_student_features(db, student_id=current_student.id)
     results_df = train_and_cluster_students(db)
 
-    # Caso donde el sistema global aún no tiene 5 usuarios (mínimo para K-Means)
+    # Caso donde el sistema global aún no tiene suficientes usuarios
     if results_df is None or results_df.empty:
         return schemas.ProfileResponse(
             profile="Explorador Financiero",
+            is_calculating=False,
+            current_count=user_expenses_count,
+            goal=15,
             justification="Ya tienes suficientes datos, pero estamos esperando a que más compañeros se unan al análisis global para compararte.",
             recommendation="¡No te detengas! Tu constancia es el primer paso para el éxito."
         )
+
     user_result = results_df[results_df['student_id'] == current_student.id]
     
     # Si el usuario tiene los 15 gastos pero por alguna razón el algoritmo no lo incluyó
     if user_result.empty or user_metrics is None:
-        profile_data = PROFILE_MAP[4] # Perfil "Explorador Financiero" por defecto
         return schemas.ProfileResponse(
-            profile=profile_data["profile"],
+            profile="El Explorador Financiero",
+            is_calculating=False,
+            current_count=user_expenses_count,
+            goal=15,
             justification="Tu perfil se está terminando de procesar. ¡Vuelve en unos minutos!",
-            recommendation=profile_data["recommendation"]
+            recommendation="¡Bienvenido! Estás dando los primeros pasos en tu viaje."
         )
 
-    profile_cluster_id = user_result.iloc[0]['cluster']
+    # --- 🛠️ CORRECCIÓN DE LA ASIGNACIÓN DE RECOMENDACIÓN ---
     profile_name = user_result.iloc[0]['profile_name']
-    recommendation = PROFILE_MAP[profile_cluster_id]["recommendation"]
+    
+    # Buscamos la recomendación basándonos en el nombre del perfil mapeado
+    recommendation = "¡Bienvenido! Estás dando los primeros pasos en tu viaje."
+    for key, val in PROFILE_MAP.items():
+        if val["profile"] == profile_name:
+            recommendation = val["recommendation"]
+            break
+    # --- 🏁 FIN DE LA CORRECCIÓN ---
     
     savings_rate_pct = round(user_metrics['savings_rate'] * 100)
     discretionary_ratio_pct = round(user_metrics['discretionary_ratio'] * 100)
@@ -71,21 +85,20 @@ def get_user_profile(
     
     if profile_name == "El Guardián del Futuro":
         justification = f"¡Felicidades! Eres un Guardián por tu excelente ahorro ({savings_rate_pct}%) y tu control estricto sobre gastos innecesarios."
-    
     elif profile_name == "El Urbanita Social":
         justification = f"Eres un Urbanita porque priorizas las experiencias sociales. Tu gasto discrecional ({discretionary_ratio_pct}%) es alto, ¡ojo con el fondo de emergencia!"
-    
     elif profile_name == "El Arquitecto Financiero":
         justification = f"Eres un Arquitecto porque mantienes un equilibrio perfecto. Tu ahorro del {savings_rate_pct}% muestra que planeas a largo plazo con maestría."
-    
     elif profile_name == "El Coleccionista de Experiencias":
         justification = f"Eres un Coleccionista porque prefieres invertir en momentos actuales. Tu tasa de ahorro es moderada ({savings_rate_pct}%), pero tu flujo de gastos es constante."
-    
     elif profile_name == "El Explorador Financiero":
         justification = f"Eres un Explorador porque estás descubriendo tu camino. Con un ahorro del {savings_rate_pct}%, es el momento ideal para definir metas claras."
 
     return schemas.ProfileResponse(
         profile=profile_name,
+        is_calculating=False,
+        current_count=user_expenses_count,
+        goal=15,
         justification=justification,
         recommendation=recommendation
     )

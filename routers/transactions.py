@@ -153,3 +153,62 @@ def read_transactions_for_current_user(
 def read_categories(db: Session = Depends(get_db)):
     return crud.get_categories(db)
 
+@router.get("/{transaction_id}", response_model=schemas.Transaction)
+def read_single_transaction(
+    transaction_id: int,
+    db: Session = Depends(get_db),
+    current_student: models.Student = Depends(get_current_student)
+):
+    """
+    Obtiene los detalles de una sola transacción específica para cargarla en el formulario de edición.
+    """
+    tx = crud.get_transaction_by_id(db, transaction_id=transaction_id, student_id=current_student.id)
+    if not tx:
+        raise HTTPException(
+            status_code=404,
+            detail="Transacción no encontrada."
+        )
+    return tx
+
+@router.put("/{transaction_id}", response_model=schemas.Transaction)
+def update_transaction_for_current_user(
+    transaction_id: int,
+    transaction_data: schemas.TransactionUpdate,
+    db: Session = Depends(get_db),
+    current_student: models.Student = Depends(get_current_student)
+):
+    """
+    Modifica una transacción existente del estudiante logueado.
+    """
+    # Si modificaron la fecha (ts), validamos que se asigne al periodo correcto
+    if transaction_data.ts is not None:
+        target_date = transaction_data.ts
+        active_period = db.query(models.IncomePeriod).filter(
+            models.IncomePeriod.student_id == current_student.id,
+            models.IncomePeriod.start_date <= target_date,
+            models.IncomePeriod.end_date >= target_date
+        ).first()
+
+        if not active_period:
+            raise HTTPException(
+                status_code=404, 
+                detail="No existe un periodo de presupuesto para la nueva fecha seleccionada."
+            )
+        transaction_data.income_period_id = active_period.income_period_id
+
+    # Ejecutamos la actualización en el CRUD
+    updated_transaction = crud.update_student_transaction(
+        db=db,
+        transaction_id=transaction_id,
+        student_id=current_student.id,
+        transaction_data=transaction_data
+    )
+
+    if not updated_transaction:
+        raise HTTPException(
+            status_code=404,
+            detail="Transacción no encontrada o no tienes permisos para modificarla."
+        )
+
+    print(f"🔄 Transacción {transaction_id} actualizada con éxito por el usuario {current_student.display_name}")
+    return updated_transaction
