@@ -14,7 +14,7 @@ DB_NAME = os.getenv("DB_NAME", "findedu_db")
 
 # URL de conexión a la base de datos que definimos en docker-compose.yml
 # Formato: postgresql://<user>:<password>@<host>:<port>/<dbname>
-SQLALCHEMY_DATABASE_URL = f"postgresql://{DB_USER}:{DB_PASS}@{DB_HOST}:5432/{DB_NAME}"
+SQLALCHEMY_DATABASE_URL = f"postgresql+psycopg2://{DB_USER}:{DB_PASS}@{DB_HOST}:5432/{DB_NAME}"
 
 # El 'engine' es el punto de entrada a la base de datos.
 engine = create_engine(SQLALCHEMY_DATABASE_URL)
